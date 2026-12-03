@@ -30,6 +30,21 @@ impl Drop for TerminalRestore {
 #[tokio::main]
 async fn main() -> Result<()> {
     let config = Config::parse();
+    // Optional diagnostics: BITCHAT_LOG=/path/file (the TUI owns the terminal).
+    if let Some(path) = std::env::var_os("BITCHAT_LOG") {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        tracing_subscriber::fmt()
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "bitchatd=debug,bitchat_linux=debug".into()),
+            )
+            .init();
+    }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         bail!("bitchat-linux requires an interactive terminal");
     }
@@ -184,7 +199,8 @@ async fn run_ui(
                 }
             },
             changed = mesh_changed(mesh_changes) => {
-                match changed {
+                // Every change, private ones included, is read from the snapshot.
+                match changed.map(|_| ()) {
                     Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                         if let Some(mesh) = mesh {
                             app.apply_mesh(mesh.snapshot());
@@ -207,9 +223,9 @@ async fn run_ui(
 
 async fn mesh_changed(
     changes: &mut Option<broadcast::Receiver<serde_json::Value>>,
-) -> Result<(), broadcast::error::RecvError> {
+) -> Result<serde_json::Value, broadcast::error::RecvError> {
     match changes {
-        Some(changes) => changes.recv().await.map(|_| ()),
+        Some(changes) => changes.recv().await,
         None => std::future::pending().await,
     }
 }
@@ -315,7 +331,23 @@ fn execute(
                 app.apply(Update::Notice(error.into()));
             }
         }
-        Action::Clear(Room::Internet(_)) => {}
+        Action::Clear(Room::Internet(_) | Room::Private(_)) => {}
+        Action::Send {
+            room: Room::Private(peer),
+            text,
+            ..
+        } => {
+            let result = mesh
+                .ok_or_else(|| "Bluetooth unavailable".to_owned())
+                .and_then(|mesh| mesh.send_private(&peer, &text));
+            if let Err(reason) = result {
+                app.apply(Update::SendFailed {
+                    room: Room::Private(peer),
+                    text,
+                    reason,
+                });
+            }
+        }
     }
     false
 }

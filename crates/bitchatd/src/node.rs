@@ -168,6 +168,20 @@ impl Node {
         })
     }
 
+    /// Send an encrypted direct message. `peer` is a peer ID (16 hex) or a
+    /// nickname of a peer we currently see.
+    pub fn send_private(&self, peer: &str, text: &str) -> Result<(), String> {
+        let fx = self.with_mesh(|m, rng| {
+            let id = m
+                .resolve_peer(peer)
+                .ok_or_else(|| format!("no peer named {peer}"))?;
+            m.send_private(id, text, bitchat_proto::now_ms(), rng)
+                .map_err(str::to_owned)
+        })?;
+        let _ = self.apply(fx);
+        Ok(())
+    }
+
     pub fn set_nickname(&self, nick: &str) -> Result<(), String> {
         let fx = self.with_mesh(|m, _| {
             let fx = m.set_nickname(nick).map_err(str::to_owned)?;
@@ -273,10 +287,10 @@ impl Node {
     }
 
     pub fn snapshot(&self, limit: usize) -> Snapshot {
-        let (me, peers, messages) = self.with_mesh(|m, _| {
+        let (me, peers, messages, (private, dm_status)) = self.with_mesh(|m, _| {
             let all: Vec<_> = m.messages().cloned().collect();
             let recent = all[all.len().saturating_sub(limit)..].to_vec();
-            (m.me(), m.peers(), recent)
+            (m.me(), m.peers(), recent, m.private_log())
         });
         let settings = self
             .settings
@@ -287,6 +301,8 @@ impl Node {
             me,
             peers,
             messages,
+            private,
+            dm_status,
             settings,
             radio: self.radio_status(),
             version: env!("CARGO_PKG_VERSION"),

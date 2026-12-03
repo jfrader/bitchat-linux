@@ -49,7 +49,9 @@ pub fn app_state_dir() -> Result<PathBuf> {
     )
 }
 
-pub use mesh::{ChatMessage, Me, PeerView, clean_message, sanitize_nickname};
+pub use mesh::{
+    ChatMessage, DmStatus, Me, PeerView, PrivateMessage, clean_message, sanitize_nickname,
+};
 pub use node::{MAX_TEXT_BYTES, RadioState, RadioStatus};
 pub use power::Effective;
 pub use store::{Mode, Settings};
@@ -65,6 +67,10 @@ pub struct Snapshot {
     pub me: Me,
     pub peers: Vec<PeerView>,
     pub messages: Vec<ChatMessage>,
+    /// Recent private messages (both directions), oldest first.
+    pub private: Vec<PrivateMessage>,
+    /// Delivery state of our own private messages, by message ID.
+    pub dm_status: Vec<(String, DmStatus)>,
     pub settings: Settings,
     pub radio: RadioStatus,
     pub version: &'static str,
@@ -107,6 +113,10 @@ impl MeshService {
 
     pub fn send_text(&self, text: &str) -> Result<SendOutcome, String> {
         self.node.send_text(text)
+    }
+
+    pub fn send_private(&self, peer: &str, text: &str) -> Result<(), String> {
+        self.node.send_private(peer, text)
     }
 
     pub fn set_nickname(&self, nickname: &str) -> Result<(), String> {
